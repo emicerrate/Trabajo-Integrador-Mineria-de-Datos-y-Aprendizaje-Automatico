@@ -31,7 +31,90 @@ def cargar_y_procesar_abalone(ruta_archivo):
   print(f"Dimensiones originales del dataset: {df.shape}")
   print("\nValores nulos por columna antes de limpiar:")
   print(df.isnull().sum())
+  # Analisis exploratorio antes de la limpieza
+  os.makedirs("output_images", exist_ok=True)
 
+  print("\nEstadisticas descriptivas originales:")
+  print(df.describe(include="all").T)
+
+  # Analisis de valores faltantes
+  faltantes = pd.DataFrame({
+      "Cantidad": df.isna().sum(),
+      "Porcentaje": df.isna().mean() * 100
+  })
+
+  print("\nAnalisis de valores faltantes:")
+  print(faltantes)
+
+  variables_numericas = df.select_dtypes(include="number").columns
+
+  # Histogramas
+  df[variables_numericas].hist(
+      bins=30,
+      figsize=(15, 10),
+      edgecolor="black"
+  )
+
+  plt.suptitle("Distribucion de variables numericas")
+  plt.tight_layout()
+  plt.savefig("output_images/histogramas.png")
+  plt.close()
+
+  # Boxplots
+  fig, axes = plt.subplots(2, 4, figsize=(16, 8))
+
+  for columna, ax in zip(variables_numericas, axes.flatten()):
+    sns.boxplot(y=df[columna], ax=ax)
+    ax.set_title(columna)
+
+  plt.tight_layout()
+  plt.savefig("output_images/boxplots.png")
+  plt.close()
+
+  # Distribucion de Sex
+  plt.figure(figsize=(8, 5))
+  sns.countplot(data=df, x="Sex")
+  plt.title("Distribucion de Sex")
+  plt.savefig("output_images/distribucion_sex.png")
+  plt.close()
+
+  # Deteccion de valores atipicos mediante IQR
+  print("\nValores atipicos por variable:")
+
+  for columna in variables_numericas:
+    q1 = df[columna].quantile(0.25)
+    q3 = df[columna].quantile(0.75)
+    iqr = q3 - q1
+
+    inferior = q1 - 1.5 * iqr
+    superior = q3 + 1.5 * iqr
+
+    outliers = df[
+        (df[columna] < inferior) |
+        (df[columna] > superior)
+    ]
+
+    print(f"{columna}: {len(outliers)}")
+
+  # Relacion entre Sex y las variables fisicas
+  variables_fisicas = [
+      col for col in variables_numericas if col != "Rings"
+  ]
+
+  print("\nMedianas de variables fisicas segun Sex:")
+  print(df.groupby("Sex")[variables_fisicas].median())
+
+  fig, axes = plt.subplots(2, 4, figsize=(16, 8))
+
+  for columna, ax in zip(variables_fisicas, axes.flatten()):
+    sns.boxplot(data=df, x="Sex", y=columna, ax=ax)
+
+  axes.flatten()[-1].axis("off")
+
+  plt.tight_layout()
+  plt.savefig("output_images/variables_segun_sex.png")
+  plt.close()
+  
   print("\n--- 2. TRANSFORMACION Y LIMPIEZA ---")
 
   # Tratamiento de valores nulos (Imputacion con la mediana para numéricos o eliminación)
@@ -45,12 +128,17 @@ def cargar_y_procesar_abalone(ruta_archivo):
       "Shell_weight",
   ]
 
-  for col in cols_numericas:
-    mediana_val = df[col].median()
-    df[col] = df[col].fillna(mediana_val)
-
-  # Para la columna categórica 'Sex', rellenamos con la moda
+   # Imputacion de Sex mediante la moda
   df["Sex"] = df["Sex"].fillna(df["Sex"].mode()[0])
+
+  # Imputacion mediante la mediana por grupo de Sex
+  for col in cols_numericas:
+    mediana_grupo = df.groupby("Sex")[col].transform("median")
+
+    df[col] = df[col].fillna(mediana_grupo)
+
+    # Mediana global como respaldo
+    df[col] = df[col].fillna(df[col].median())
 
   # Agrupar Rings en tres categorías (Definida correctamente dentro o bien indentada)
   def categorizar_rings(rings):
@@ -67,8 +155,13 @@ def cargar_y_procesar_abalone(ruta_archivo):
   print(f"Valores nulos despues de la limpieza: {df.isnull().sum().sum()}")
 
   # Conversión de variable categorica a numérica (One-Hot Encoding) para la vista minable
-  df_minable = pd.get_dummies(df, columns=["Sex"], prefix="Sex", drop_first=False)
-
+  df_minable = pd.get_dummies(
+    df,
+    columns=["Sex"],
+    prefix="Sex",
+    drop_first=False,
+    dtype=int
+)
   print("\nVista minable generada exitosamente (Primeras filas):")
   print(df_minable.head())
 
