@@ -9,7 +9,11 @@ from sklearn.tree import DecisionTreeClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import Pipeline
-from sklearn.model_selection import cross_validate, StratifiedKFold
+from sklearn.model_selection import cross_validate, cross_val_predict, StratifiedKFold
+from sklearn.metrics import classification_report, confusion_matrix, ConfusionMatrixDisplay
+
+pd.set_option("display.width", 200)
+CLASES = ["Joven", "Medio", "Viejo"]
 
 def entrenar_y_evaluar():
     print("--- CARGA DE DATOS ---")
@@ -33,7 +37,8 @@ def entrenar_y_evaluar():
         {'criterion': 'entropy', 'max_depth': 5, 'min_samples_split': 100, 'min_samples_leaf': 40, 'max_leaf_nodes': 6, 'random_state': 42},
         {'criterion': 'log_loss', 'max_depth': 8, 'min_samples_split': 80, 'min_samples_leaf': 30, 'max_leaf_nodes': 10, 'random_state': 42},
         {'criterion': 'gini', 'max_depth': 4, 'min_samples_split': 120, 'min_samples_leaf': 50, 'max_leaf_nodes': 5, 'random_state': 42},
-        {'criterion': 'entropy', 'max_depth': None, 'min_samples_split': 90, 'min_samples_leaf': 35, 'max_leaf_nodes': 8, 'random_state': 42}
+        # Conf 5: pondera las clases por su frecuencia inversa para atacar el desbalance (Viejo = 0,9 %)
+        {'criterion': 'entropy', 'max_depth': None, 'min_samples_split': 90, 'min_samples_leaf': 35, 'max_leaf_nodes': 8, 'class_weight': 'balanced', 'random_state': 42}
     ]
 
     logreg_configs = [
@@ -41,7 +46,8 @@ def entrenar_y_evaluar():
         {'C': 1.0, 'solver': 'lbfgs', 'max_iter': 1000},
         {'C': 10.0, 'solver': 'lbfgs', 'max_iter': 1000},
         {'C': 1.0, 'solver': 'saga', 'penalty': 'l1', 'max_iter': 2000, "random_state": 42},
-        {'C': 0.5, 'solver': 'newton-cg', 'max_iter': 1000}
+        # Conf 5: pondera las clases por su frecuencia inversa para atacar el desbalance
+        {'C': 0.5, 'solver': 'newton-cg', 'max_iter': 1000, 'class_weight': 'balanced'}
     ]
 
     scoring = ['accuracy', 'precision_macro', 'recall_macro', 'f1_macro']
@@ -62,6 +68,7 @@ def entrenar_y_evaluar():
         resultados_totales.append({
             'Algoritmo': 'DecisionTree',
             'Configuracion': f"Conf {i+1}",
+            'Hiperparametros': str({k: v for k, v in config.items() if k != 'random_state'}),
             'Accuracy': np.mean(scores['test_accuracy']),
             'Precision': np.mean(scores['test_precision_macro']),
             'Recall': np.mean(scores['test_recall_macro']),
@@ -87,6 +94,7 @@ def entrenar_y_evaluar():
         resultados_totales.append({
             'Algoritmo': 'LogisticRegression',
             'Configuracion': f"Conf {i+1}",
+            'Hiperparametros': str({k: v for k, v in config.items() if k != 'random_state'}),
             'Accuracy': np.mean(scores['test_accuracy']),
             'Precision': np.mean(scores['test_precision_macro']),
             'Recall': np.mean(scores['test_recall_macro']),
@@ -97,8 +105,6 @@ def entrenar_y_evaluar():
         joblib.dump(modelo, f"Abalone/models/{nombre_ejecucion}.pkl")
         print(f"[{nombre_ejecucion}] guardado.")
 
-    print("\n--- COMPARACION DE RESULTADOS ---")
-   
     print("\n--- COMPARACION DE RESULTADOS ---")
     df_resultados = pd.DataFrame(resultados_totales)
     df_resultados = df_resultados.sort_values(by='F1-Score', ascending=False)
@@ -128,6 +134,11 @@ def entrenar_y_evaluar():
 
     print("\n--- DESVIACION ESTANDAR POR ALGORITMO ---")
     print(desviaciones.round(4))
+    desviaciones.to_csv("Abalone/processed/desviaciones_clasificacion.csv")
+
+    # Linea base: predecir siempre la clase mayoritaria
+    baseline = y.value_counts(normalize=True).max()
+    print(f"\nLinea base (siempre 'Joven'): Accuracy = {baseline:.4f}, F1 macro = {2*baseline/(1+baseline)/3:.4f}")
 
     # INCISO 2C - Comparacion de resultados
 
@@ -159,6 +170,28 @@ def entrenar_y_evaluar():
     plt.legend(title="Metricas")
     plt.tight_layout()
     plt.savefig("output_images/comparacion_algoritmos.png")
+    plt.close()
+
+    # Analisis por clase del mejor modelo de cada algoritmo (segun F1 macro)
+    # cross_val_predict devuelve la prediccion de cada registro cuando estuvo en el fold de test
+    print("\n--- ANALISIS POR CLASE DEL MEJOR MODELO DE CADA ALGORITMO ---")
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    for ax, algoritmo in zip(axes, ["DecisionTree", "LogisticRegression"]):
+        mejor = df_resultados[df_resultados["Algoritmo"] == algoritmo].iloc[0]
+        n_conf = mejor["Configuracion"].split()[-1]
+        prefijo = "DecisionTree" if algoritmo == "DecisionTree" else "LogReg"
+        modelo = joblib.load(f"Abalone/models/{prefijo}_Conf_{n_conf}.pkl")
+        y_pred = cross_val_predict(modelo, X, y, cv=cv_externo)
+
+        print(f"\n{algoritmo} - {mejor['Configuracion']}")
+        print(classification_report(y, y_pred, labels=CLASES, zero_division=0, digits=4))
+        cm = confusion_matrix(y, y_pred, labels=CLASES)
+        ConfusionMatrixDisplay(cm, display_labels=CLASES).plot(ax=ax, cmap="Blues", colorbar=False)
+        ax.set_title(f"{algoritmo} ({mejor['Configuracion']})")
+        ax.grid(False)
+
+    plt.tight_layout()
+    plt.savefig("output_images/matrices_confusion_clasificacion.png")
     plt.close()
 
 

@@ -2,31 +2,27 @@
 
 import os
 import warnings
+import joblib
+import matplotlib.pyplot as plt
 import pandas as pd
+from sklearn.metrics import classification_report, confusion_matrix, ConfusionMatrixDisplay
+from sklearn.model_selection import cross_val_predict
 from sklearn.ensemble import StackingClassifier
-from sklearn.tree import DecisionTreeClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import cross_validate, StratifiedKFold
 
 # Hacemos que no nos imprima los warnings
 warnings.filterwarnings("ignore")
+pd.set_option("display.width", 200)
+CLASES = ["Joven", "Medio", "Viejo"]
 
 # INCISO A
-# Tomo como estimadores base los modelos entrenados en la Etapa 2
-estimadores_base = [
-    ('DecisionTree_1', DecisionTreeClassifier(criterion='gini', max_depth=5, min_samples_split=100, min_samples_leaf=40, max_leaf_nodes=6, random_state=42)),
-    ('DecisionTree_2', DecisionTreeClassifier(criterion='entropy', max_depth=5, min_samples_split=100, min_samples_leaf=40, max_leaf_nodes=6, random_state=42)),
-    ('DecisionTree_3', DecisionTreeClassifier(criterion='log_loss', max_depth=8, min_samples_split=80, min_samples_leaf=30, max_leaf_nodes=10, random_state=42)),
-    ('DecisionTree_4', DecisionTreeClassifier(criterion='gini', max_depth=4, min_samples_split=120, min_samples_leaf=50, max_leaf_nodes=5, random_state=42)),
-    ('DecisionTree_5', DecisionTreeClassifier(criterion='entropy', max_depth=None, min_samples_split=90, min_samples_leaf=35, max_leaf_nodes=8, random_state=42)),
-    ('LogReg_1', Pipeline([('scaler', StandardScaler()), ('logreg', LogisticRegression(C=0.1, solver='lbfgs', max_iter=1000))])),
-    ('LogReg_2', Pipeline([('scaler', StandardScaler()), ('logreg', LogisticRegression(C=1.0, solver='lbfgs', max_iter=1000))])),
-    ('LogReg_3', Pipeline([('scaler', StandardScaler()), ('logreg', LogisticRegression(C=10.0, solver='lbfgs', max_iter=1000))])),
-    ('LogReg_4', Pipeline([('scaler', StandardScaler()), ('logreg', LogisticRegression(C=1.0, solver='saga', penalty='l1', max_iter=2000, random_state=42))])),
-    ('LogReg_5', Pipeline([('scaler', StandardScaler()), ('logreg', LogisticRegression(C=0.5, solver='newton-cg', max_iter=1000))]))
-]
+# Tomo como estimadores base los 10 modelos entrenados en la Etapa 2 (se cargan desde los .pkl
+# para garantizar que sean exactamente los mismos; StackingClassifier los clona y re-entrena en cada fold)
+estimadores_base = []
+for prefijo in ["DecisionTree", "LogReg"]:
+    for i in range(1, 6):
+        estimadores_base.append((f"{prefijo}_{i}", joblib.load(f"Abalone/models/{prefijo}_Conf_{i}.pkl")))
 
 df = pd.read_csv("Abalone/processed/abalone_minable.csv")
 # Axis = 1 es para marcar que es una columna
@@ -59,7 +55,7 @@ for i, config in enumerate(configuraciones):
     f1_promedio = scores['test_f1_macro'].mean()
 
     # Guardo el resultado para esta configuración y los muestro
-    resultados.append({"Configuracion": i, "C": config["C"], "Accuracy": accuracy_promedio, "Precision_Macro": precision_promedio, "Recall_Macro": recall_promedio, "F1_Macro": f1_promedio})
+    resultados.append({"Configuracion": i + 1, "C": config["C"], "Accuracy": accuracy_promedio, "Precision_Macro": precision_promedio, "Recall_Macro": recall_promedio, "F1_Macro": f1_promedio})
     print(f"Accuracy promedio: {accuracy_promedio:.4f}")
     print(f"Precision Macro promedio: {precision_promedio:.4f}")
     print(f"Recall Macro promedio: {recall_promedio:.4f}")
@@ -82,6 +78,10 @@ promedios_totales = df_resultados[["Accuracy", "Precision_Macro", "Recall_Macro"
 print("\n--- PROMEDIO GENERAL DE LAS CINCO EJECUCIONES ---")
 print(promedios_totales)
 
+desvios_totales = df_resultados[["Accuracy", "Precision_Macro", "Recall_Macro", "F1_Macro"]].std()
+print("\n--- DESVIACION ESTANDAR ENTRE LAS CINCO EJECUCIONES ---")
+print(desvios_totales)
+
 
 # INCISO C
 df_etapa2 = pd.read_csv("Abalone/processed/resultados_punto2.csv")
@@ -101,3 +101,32 @@ print(comparacion)
 diferencias = promedios_etapa2.rsub(promedios_totales, axis=1)
 print("\n--- DIFERENCIAS (STACKING - MODELOS INDIVIDUALES) ---")
 print(diferencias)
+
+comparacion.to_csv("Abalone/processed/comparacion_final.csv")
+
+# Grafico comparativo Etapa 2 vs Stacking
+os.makedirs("output_images", exist_ok=True)
+comparacion.plot(kind="bar", figsize=(10, 6), rot=0, edgecolor="black")
+plt.title("Promedio de las 5 ejecuciones: modelos individuales vs Stacking")
+plt.ylabel("Valor promedio")
+plt.ylim(0, 1)
+plt.legend(title="Metricas")
+plt.tight_layout()
+plt.savefig("output_images/comparacion_stacking.png")
+plt.close()
+
+# Analisis por clase del mejor Stacking (segun F1 macro)
+mejor = df_resultados.iloc[0]
+config_mejor = configuraciones[int(mejor["Configuracion"]) - 1]
+stack = StackingClassifier(estimators=estimadores_base, final_estimator=LogisticRegression(**config_mejor), cv=5, stack_method="predict_proba")
+T_pred = cross_val_predict(stack, X, T, cv=cv_externo)
+print(f"\n--- ANALISIS POR CLASE DEL MEJOR STACKING (Configuracion {int(mejor['Configuracion'])}, C={config_mejor['C']}) ---")
+print(classification_report(T, T_pred, labels=CLASES, zero_division=0, digits=4))
+cm = confusion_matrix(T, T_pred, labels=CLASES)
+fig, ax = plt.subplots(figsize=(6, 5))
+ConfusionMatrixDisplay(cm, display_labels=CLASES).plot(ax=ax, cmap="Blues", colorbar=False)
+ax.set_title(f"Stacking (Configuracion {int(mejor['Configuracion'])})")
+ax.grid(False)
+plt.tight_layout()
+plt.savefig("output_images/matriz_confusion_stacking.png")
+plt.close()
