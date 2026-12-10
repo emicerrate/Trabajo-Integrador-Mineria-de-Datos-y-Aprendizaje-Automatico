@@ -61,7 +61,7 @@ def entrenar_y_evaluar():
         
         resultados_totales.append({
             'Algoritmo': 'DecisionTree',
-            'Configuración': f"Conf {i+1}",
+            'Configuracion': f"Conf {i+1}",
             'Accuracy': np.mean(scores['test_accuracy']),
             'Precision': np.mean(scores['test_precision_macro']),
             'Recall': np.mean(scores['test_recall_macro']),
